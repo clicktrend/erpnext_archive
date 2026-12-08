@@ -1,0 +1,83 @@
+# ERPNext Archive
+
+Archive ERPNext Sales Invoices **once, unchanged** in Amazon S3 (or any S3-compatible store) with
+Object Lock. The PDF the customer received is the PDF that is kept.
+
+Built for German retention rules (GoBD, § 147 AO, § 14b UStG): an invoice must be kept for 8 years from
+the end of its year, unchanged and retrievable. A PDF rendered again later is a different document — a
+changed print format, logo or address would show up in it. This app therefore renders each invoice
+exactly once and keeps that file.
+
+## How it works
+
+1. **Render once.** When a Sales Invoice is submitted (or someone clicks *Archive now*), the app renders
+   the PDF with the standard print format, stores it as a private File on the invoice and records its
+   SHA-256 in read-only fields (`archive_*`). Later calls return the same file. If that file is changed or
+   deleted, the app refuses instead of rendering a new one.
+2. **Upload after the commit.** A background job uploads the stored file with its SHA-256 checksum. In
+   *Production* mode it sets an Object Lock (`COMPLIANCE`) until 31 December of the posting year plus the
+   retention years, and reads the lock back. An existing object with the same checksum is left alone; one
+   with a different checksum is a deviation and is never overwritten.
+3. **Daily check.** Every invoice that should be archived has an object with the same checksum (and lock).
+   Missing objects are uploaded again from the stored file — never re-rendered. A missing file is reported
+   for a person to decide. The result can be sent to a heartbeat URL (Healthchecks-compatible).
+4. **Cancelling** never deletes: the object gets the tag `storniert=1`; the credit note is a new object.
+
+Object keys: `<key prefix><company prefix>/<year>/<rechnung|gutschrift>/<invoice name>.pdf`, e.g.
+`acme/2027/rechnung/ACC-SINV-2027-00001.pdf`.
+
+## Modes
+
+| Mode | What is archived | Lock |
+|---|---|---|
+| **Preview** | a configurable sample of submitted invoices, plus *Archive now* | none — use a bucket that may be emptied |
+| **Production** | every submitted invoice with a posting date from *Archive From* | `COMPLIANCE`, or `GOVERNANCE` for *Test Lock (days)* on a test bucket |
+
+Switch to Production only with a bucket created with Object Lock, and only when your invoice data is final:
+compliance-locked objects cannot be deleted by anyone, including the account root, until the date passes.
+
+## For apps that send invoices
+
+Do not call `frappe.attach_print` for a Sales Invoice yourself. Ask the hook instead — no import of this app
+is needed:
+
+```python
+def invoice_attachment(name):
+    for provider in frappe.get_hooks("invoice_pdf_provider"):
+        pdf = frappe.get_attr(provider)("Sales Invoice", name)  # may raise: then do not send
+        if pdf:
+            return pdf  # {"fname": ..., "fcontent": ...}
+    return frappe.attach_print("Sales Invoice", name, file_name=name)
+```
+
+`None` means the archive is not responsible (disabled, Preview without a file). An exception means it is
+responsible but has no file: send nothing rather than a different PDF.
+
+## Setup
+
+1. `bench get-app https://github.com/clicktrend/erpnext_archive && bench --site <site> install-app erpnext_archive`
+2. Credentials in `site_config.json` (never in a DocType):
+   ```bash
+   bench --site <site> set-config archive_s3_key <access key id>
+   bench --site <site> set-config archive_s3_secret <secret>
+   # optional
+   bench --site <site> set-config archive_s3_endpoint https://<s3-compatible endpoint>
+   bench --site <site> set-config archive_heartbeat_url https://hc-ping.com/<uuid>
+   ```
+3. *Archive Settings*: bucket, region, one prefix per company, mode, enable.
+
+The IAM user needs `s3:PutObject`, `s3:GetObject`, `s3:PutObjectTagging`, `s3:ListBucket` and, for
+Production, `s3:PutObjectRetention` and `s3:GetObjectRetention` on the bucket. It needs no delete right.
+
+## Tests
+
+```bash
+# storage rules, no site needed (moto)
+pip install boto3 "moto[s3]>=5" && python -m unittest discover -s tests -v
+# Frappe integration tests
+bench --site <site> run-tests --app erpnext_archive
+```
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE).

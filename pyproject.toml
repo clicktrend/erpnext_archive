@@ -1,0 +1,52 @@
+[project]
+name = "erpnext_archive"
+authors = [
+    { name = "Adomio and contributors", email = "mitgravur@gmail.com" },
+]
+description = "Archive ERPNext invoices once, unchanged, in S3 with Object Lock — the PDF the customer got is the PDF that is kept."
+requires-python = ">=3.10"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+dynamic = ["version"]
+dependencies = [
+    # frappe and erpnext are installed and managed by bench (not pinned here).
+    # boto3 ships with frappe (S3 backups); it is not pinned so the app never changes the bench's copy.
+]
+
+keywords = ["frappe", "erpnext", "archive", "s3", "object-lock", "gobd", "invoice"]
+
+[project.urls]
+Homepage = "https://github.com/clicktrend/erpnext_archive"
+Repository = "https://github.com/clicktrend/erpnext_archive"
+Issues = "https://github.com/clicktrend/erpnext_archive/issues"
+
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"
+
+# Dev-only dependencies (installed when developer mode is enabled).
+[tool.bench.dev-dependencies]
+# moto runs only in the storage unit tests (tests/, outside the bench), see CI.
+
+# Frappe convention: tabs, 110 chars, double quotes (matches frappe/erpnext).
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "I", "UP", "B", "RUF"]
+ignore = [
+    "B017",
+    "B023",
+    "E101",
+    "E402",
+    "E501",
+    "F401",
+    "W191",
+]
+typing-modules = ["frappe.types.DF"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "tab"
+docstring-code-format = true

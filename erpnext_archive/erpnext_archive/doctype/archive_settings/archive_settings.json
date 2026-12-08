@@ -1,0 +1,182 @@
+{
+ "actions": [],
+ "creation": "2026-12-08 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "mode",
+  "start_date",
+  "sample_percent",
+  "column_break_mode",
+  "retention_years",
+  "test_lock_days",
+  "reconcile_days",
+  "storage_section",
+  "bucket_invoices",
+  "bucket_documents",
+  "column_break_storage",
+  "region",
+  "key_prefix",
+  "credentials_help",
+  "companies_section",
+  "companies",
+  "status_section",
+  "last_reconcile",
+  "last_reconcile_result"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "0",
+   "description": "Off: nothing is rendered, uploaded or checked, and invoices are sent as before."
+  },
+  {
+   "fieldname": "mode",
+   "fieldtype": "Select",
+   "label": "Mode",
+   "options": "Preview\nProduction",
+   "default": "Preview",
+   "reqd": 1,
+   "description": "<b>Preview</b>: uploads without a lock into a bucket that may be emptied; only a sample (or the button on the invoice) is archived. <b>Production</b>: every submitted invoice since the start date, with Object Lock."
+  },
+  {
+   "fieldname": "start_date",
+   "fieldtype": "Date",
+   "label": "Archive From",
+   "depends_on": "eval:doc.mode=='Production'",
+   "mandatory_depends_on": "eval:doc.mode=='Production'",
+   "description": "Invoices with a posting date from this day on must be archived (Production)."
+  },
+  {
+   "fieldname": "sample_percent",
+   "fieldtype": "Int",
+   "label": "Sample (%)",
+   "default": "0",
+   "depends_on": "eval:doc.mode=='Preview'",
+   "description": "Preview only: share of submitted invoices archived automatically. 0 = only via the button on the invoice."
+  },
+  {
+   "fieldname": "column_break_mode",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "retention_years",
+   "fieldtype": "Int",
+   "label": "Retention (years)",
+   "default": "8",
+   "description": "Lock until 31 December of posting year + this number (§ 147 AO: 8). Can be extended later, never shortened."
+  },
+  {
+   "fieldname": "test_lock_days",
+   "fieldtype": "Int",
+   "label": "Test Lock (days)",
+   "default": "0",
+   "description": "Test buckets only: lock in GOVERNANCE mode for this many days instead of the retention above. Leave 0 on production sites."
+  },
+  {
+   "fieldname": "reconcile_days",
+   "fieldtype": "Int",
+   "label": "Recheck Uploaded (days)",
+   "default": "35",
+   "description": "The daily check re-reads uploaded objects of this many recent days; objects not yet uploaded are always handled."
+  },
+  {
+   "fieldname": "storage_section",
+   "fieldtype": "Section Break",
+   "label": "Storage"
+  },
+  {
+   "fieldname": "bucket_invoices",
+   "fieldtype": "Data",
+   "label": "Invoice Bucket",
+   "mandatory_depends_on": "enabled"
+  },
+  {
+   "fieldname": "bucket_documents",
+   "fieldtype": "Data",
+   "label": "Document Bucket",
+   "description": "Purchase documents (not used yet)."
+  },
+  {
+   "fieldname": "column_break_storage",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Data",
+   "label": "Region",
+   "default": "eu-central-1"
+  },
+  {
+   "fieldname": "key_prefix",
+   "fieldtype": "Data",
+   "label": "Key Prefix",
+   "description": "Optional, ends with <code>/</code>, e.g. <code>dev/</code> on development sites."
+  },
+  {
+   "fieldname": "credentials_help",
+   "fieldtype": "HTML",
+   "options": "<p class='text-muted small'>Access keys are read from <code>site_config.json</code>: <code>archive_s3_key</code>, <code>archive_s3_secret</code> (optional <code>archive_s3_endpoint</code>, <code>archive_heartbeat_url</code>). They are never stored in this document.</p>"
+  },
+  {
+   "fieldname": "companies_section",
+   "fieldtype": "Section Break",
+   "label": "Companies"
+  },
+  {
+   "fieldname": "companies",
+   "fieldtype": "Table",
+   "label": "Company Prefixes",
+   "options": "Archive Company Prefix"
+  },
+  {
+   "fieldname": "status_section",
+   "fieldtype": "Section Break",
+   "label": "Last Check",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "last_reconcile",
+   "fieldtype": "Datetime",
+   "label": "Last Run",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_reconcile_result",
+   "fieldtype": "Small Text",
+   "label": "Result",
+   "read_only": 1
+  }
+ ],
+ "issingle": 1,
+ "modified": "2026-12-08 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ERPNext Archive",
+ "name": "Archive Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Accounts Manager",
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
