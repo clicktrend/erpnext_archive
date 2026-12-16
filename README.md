@@ -30,11 +30,22 @@ Object keys: `<key prefix><company prefix>/<year>/<rechnung|gutschrift>/<invoice
 
 | Mode | What is archived | Lock |
 |---|---|---|
-| **Preview** | a configurable sample of submitted invoices, plus *Archive now* | none — use a bucket that may be emptied |
+| **Preview** | a configurable sample of submitted invoices, plus *Archive now* | none on the Invoice Bucket — use a preview bucket that may be emptied |
 | **Production** | every submitted invoice with a posting date from *Archive From* | `COMPLIANCE`, or `GOVERNANCE` for *Test Lock (days)* on a test bucket |
 
 Switch to Production only with a bucket created with Object Lock, and only when your invoice data is final:
 compliance-locked objects cannot be deleted by anyone, including the account root, until the date passes.
+
+## Document Bucket (Incoming Documents)
+
+In addition to the Invoice Bucket (`bucket_invoices`), *Archive Settings* supports a separate **Document Bucket**
+(`bucket_documents`) for incoming/purchase documents via `erpnext_archive.documents`:
+
+- Enable **Lock Document Bucket** (`lock_documents`) only when the Document Bucket has S3 Object Lock enabled.
+  Objects are then locked in `COMPLIANCE` mode until 31 December of `document_year + retention_years` (default
+  8 years, overridable via *Document Retention (years)*), or `GOVERNANCE` for *Test Lock (days)* on test buckets.
+- Leave **Lock Document Bucket** unchecked for preview/plain buckets without Object Lock.
+- Outgoing invoices in **Preview** mode are never locked, regardless of **Lock Document Bucket**.
 
 ## For apps that send invoices
 

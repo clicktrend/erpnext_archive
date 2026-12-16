@@ -15,8 +15,8 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import getdate, nowdate
 
-from erpnext_archive import invoice, reconcile
-from erpnext_archive.storage import ChecksumMismatch, StoredObject, sha256_hex
+from erpnext_archive import documents, invoice, reconcile
+from erpnext_archive.storage import ChecksumMismatch, LockMismatch, StoredObject, sha256_hex
 
 
 class FakeStorage:
@@ -31,17 +31,29 @@ class FakeStorage:
 		if key in self.objects:
 			if self.objects[key]["sha256"] != digest:
 				raise ChecksumMismatch(key)
+			if lock is not None:
+				existing_lock = self.objects[key]["lock"]
+				if (
+					existing_lock is None
+					or existing_lock.mode != lock.mode
+					or existing_lock.retain_until < lock.retain_until
+				):
+					raise LockMismatch(key)
 			return StoredObject(key, "v1", digest, created=False)
 		self.objects[key] = {"data": data, "sha256": digest, "lock": lock}
 		return StoredObject(key, "v1", digest, created=True)
 
-	def check(self, key, sha256, lock_mode=None):
+	def check(self, key, sha256, lock_mode=None, min_retain_until=None):
 		obj = self.objects.get(key)
 		if obj is None:
 			return "fehlt"
 		if obj["sha256"] != sha256:
 			return "pruefsumme"
 		if lock_mode and (obj["lock"] is None or obj["lock"].mode != lock_mode):
+			return "sperre"
+		if min_retain_until is not None and (
+			obj["lock"] is None or obj["lock"].retain_until < min_retain_until
+		):
 			return "sperre"
 		return None
 
@@ -128,7 +140,7 @@ class TestArchiveInvoice(IntegrationTestCase):
 		self.printer = FakePrint()
 		self.patches = [
 			patch("frappe.attach_print", self.printer),
-			patch.object(invoice, "get_storage", lambda settings: self.storage),
+			patch.object(invoice, "get_storage", lambda settings, bucket_kind="invoices": self.storage),
 			patch.object(invoice, "enqueue_upload", lambda doctype, name: None),
 		]
 		for p in self.patches:
@@ -146,11 +158,14 @@ class TestArchiveInvoice(IntegrationTestCase):
 		settings.update(
 			{
 				"bucket_invoices": "archive-test",
+				"bucket_documents": "archive-documents-test",
+				"lock_documents": 0,
 				"region": "eu-central-1",
 				"key_prefix": "dev/",
 				"mode": "Preview",
 				"start_date": nowdate(),
 				"retention_years": 8,
+				"document_retention_years": 0,
 				"test_lock_days": 0,
 				"sample_percent": 0,
 				**values,
@@ -295,3 +310,45 @@ class TestArchiveInvoice(IntegrationTestCase):
 		self.assertEqual(
 			self.storage.tags[frappe.db.get_value(doc.doctype, doc.name, "archive_key")], {"storniert": "1"}
 		)
+
+	# ------------------------------------------------------------------ document bucket locks
+
+	def test_document_bucket_compliance_lock_and_preview_invoice_safety(self):
+		settings = self.configure(enabled=1, mode="Preview", lock_documents=1, retention_years=8)
+		company = settings.companies[0].company
+		doc_storage = FakeStorage()
+		stored = documents.archive_document(
+			b"%PDF-doc",
+			company=company,
+			document_year=2026,
+			kind="beleg",
+			number="PINV-26-0001",
+			settings=settings,
+			storage=doc_storage,
+		)
+		obj = doc_storage.objects[stored.key]
+		self.assertEqual(obj["lock"].mode, "COMPLIANCE")
+		self.assertEqual(obj["lock"].retain_until.year, 2034)
+		self.assertEqual((obj["lock"].retain_until.month, obj["lock"].retain_until.day), (12, 31))
+
+		# Preview invoices remain unlocked even when lock_documents=1
+		inv = make_invoice()
+		invoice.get_archived_pdf(inv.doctype, inv.name)
+		self.assertEqual(invoice.upload(inv.doctype, inv.name), "Uploaded")
+		inv_obj = self.storage.objects[frappe.db.get_value(inv.doctype, inv.name, "archive_key")]
+		self.assertIsNone(inv_obj["lock"])
+
+	def test_document_bucket_without_lock(self):
+		settings = self.configure(enabled=1, mode="Production", lock_documents=0)
+		company = settings.companies[0].company
+		doc_storage = FakeStorage()
+		stored = documents.archive_document(
+			b"%PDF-plain-doc",
+			company=company,
+			document_year=2026,
+			kind="beleg",
+			number="PINV-26-0002",
+			settings=settings,
+			storage=doc_storage,
+		)
+		self.assertIsNone(doc_storage.objects[stored.key]["lock"])

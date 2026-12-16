@@ -24,10 +24,14 @@ import base64
 import hashlib
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 LOCK_MODES = ("COMPLIANCE", "GOVERNANCE")
+DEFAULT_RETENTION_YEARS = 8
+BUCKET_INVOICES = "invoices"
+BUCKET_DOCUMENTS = "documents"
+BUCKET_KINDS = (BUCKET_INVOICES, BUCKET_DOCUMENTS)
 
 
 class ArchiveError(Exception):
@@ -82,7 +86,7 @@ def safe_segment(value: str) -> str:
 
 
 def build_key(prefix: str, company_prefix: str, year: int, kind: str, number: str, ext: str = "pdf") -> str:
-	"""``<prefix><company>/<year>/<kind>/<number>.<ext>``, e.g. ``dev/yt/2026/rechnung/RE-26-00001.pdf``.
+	"""``<prefix><company>/<year>/<kind>/<number>.<ext>``, e.g. ``dev/acme/2026/rechnung/INV-2026-00001.pdf``.
 
 	``prefix`` is either empty or ends with ``/`` (``dev/`` on development sites).
 	"""
@@ -94,13 +98,64 @@ def build_key(prefix: str, company_prefix: str, year: int, kind: str, number: st
 	)
 
 
-def retain_until_for_year(document_year: int, years: int) -> datetime:
+def retain_until_for_year(document_year: int, years: int = DEFAULT_RETENTION_YEARS) -> datetime:
 	"""31 December of ``document_year + years``, end of day UTC (§ 147 AO counts from year end)."""
-	return datetime(int(document_year) + int(years), 12, 31, 23, 59, 59, tzinfo=UTC)
+	retention_years = int(years)
+	if retention_years < 1:
+		raise ValueError(f"retention years must be >= 1, got {years!r}")
+	return datetime(int(document_year) + retention_years, 12, 31, 23, 59, 59, tzinfo=UTC)
+
+
+def compliance_lock(document_year: int, years: int = DEFAULT_RETENTION_YEARS) -> Lock:
+	"""S3 Object Lock in ``COMPLIANCE`` mode until 31 December of ``document_year + years``."""
+	return Lock("COMPLIANCE", retain_until_for_year(document_year, years))
+
+
+def governance_lock(days: int, *, now: datetime | None = None) -> Lock:
+	"""S3 Object Lock in ``GOVERNANCE`` mode for ``days`` days (for test buckets)."""
+	lock_days = int(days)
+	if lock_days < 1:
+		raise ValueError(f"governance lock days must be >= 1, got {days!r}")
+	base = (now or datetime.now(UTC)).astimezone(UTC).replace(microsecond=0)
+	return Lock("GOVERNANCE", base + timedelta(days=lock_days))
+
+
+def resolve_lock(
+	*,
+	locked: bool,
+	document_year: int,
+	retention_years: int = DEFAULT_RETENTION_YEARS,
+	test_lock_days: int = 0,
+	now: datetime | None = None,
+) -> Lock | None:
+	"""Compute the S3 Object Lock for an upload, or ``None`` when locking is disabled.
+
+	When ``locked`` is False (preview / plain bucket without Object Lock), always returns ``None``.
+	When ``locked`` is True and ``test_lock_days > 0``, returns a short ``GOVERNANCE`` lock for test
+	buckets; otherwise returns a ``COMPLIANCE`` lock until 31 December of ``document_year + retention_years``.
+	"""
+	if not locked:
+		return None
+	days = int(test_lock_days)
+	if days < 0:
+		raise ValueError(f"test_lock_days cannot be negative, got {test_lock_days!r}")
+	if days > 0:
+		return governance_lock(days, now=now)
+	return compliance_lock(document_year, retention_years)
+
+
+def expected_lock_mode(*, locked: bool, test_lock_days: int = 0) -> str | None:
+	"""Return the expected S3 Object Lock mode (``COMPLIANCE``/``GOVERNANCE``) or ``None``."""
+	if not locked:
+		return None
+	days = int(test_lock_days)
+	if days < 0:
+		raise ValueError(f"test_lock_days cannot be negative, got {test_lock_days!r}")
+	return "GOVERNANCE" if days > 0 else "COMPLIANCE"
 
 
 def ascii_metadata(values: dict) -> dict:
-	"""S3 metadata is ASCII only; percent-encode anything else (``Yücel`` → ``Y%C3%BCcel``)."""
+	"""S3 metadata is ASCII only; percent-encode anything else (``Müller`` → ``M%C3%BCller``)."""
 	return {str(k): quote(str(v), safe=" -_.,:;/@&()+=") for k, v in values.items()}
 
 
@@ -177,7 +232,13 @@ class ArchiveStorage:
 		if until is None or until.astimezone(UTC) < lock.retain_until.replace(microsecond=0):
 			raise LockMismatch(f"{key}: retained until {until}, expected at least {lock.retain_until}")
 
-	def check(self, key: str, sha256: str, lock_mode: str | None = None) -> str | None:
+	def check(
+		self,
+		key: str,
+		sha256: str,
+		lock_mode: str | None = None,
+		min_retain_until: datetime | None = None,
+	) -> str | None:
 		"""Return ``None`` when the object matches, otherwise a short reason."""
 		existing = self.head(key)
 		if existing is None:
@@ -186,6 +247,11 @@ class ArchiveStorage:
 			return "pruefsumme"
 		if lock_mode and existing.get("ObjectLockMode") != lock_mode:
 			return "sperre"
+		if min_retain_until is not None:
+			until = existing.get("ObjectLockRetainUntilDate")
+			expected = min_retain_until.astimezone(UTC).replace(microsecond=0)
+			if until is None or until.astimezone(UTC) < expected:
+				return "sperre"
 		return None
 
 	def tag(self, key: str, tags: dict) -> None:

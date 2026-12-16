@@ -10,11 +10,13 @@
   "sample_percent",
   "column_break_mode",
   "retention_years",
+  "document_retention_years",
   "test_lock_days",
   "reconcile_days",
   "storage_section",
   "bucket_invoices",
   "bucket_documents",
+  "lock_documents",
   "column_break_storage",
   "region",
   "key_prefix",
@@ -70,6 +72,13 @@
    "description": "Lock until 31 December of posting year + this number (§ 147 AO: 8). Can be extended later, never shortened."
   },
   {
+   "fieldname": "document_retention_years",
+   "fieldtype": "Int",
+   "label": "Document Retention (years)",
+   "default": "0",
+   "description": "Optional override for the Document Bucket (1-10 years). 0 uses Retention (years) above (default: 8)."
+  },
+  {
    "fieldname": "test_lock_days",
    "fieldtype": "Int",
    "label": "Test Lock (days)",
@@ -98,7 +107,14 @@
    "fieldname": "bucket_documents",
    "fieldtype": "Data",
    "label": "Document Bucket",
-   "description": "Purchase documents (not used yet)."
+   "description": "S3 bucket for incoming/purchase documents. Enable 'Lock Document Bucket' only when this bucket has Object Lock enabled."
+  },
+  {
+   "fieldname": "lock_documents",
+   "fieldtype": "Check",
+   "label": "Lock Document Bucket",
+   "default": "0",
+   "description": "Lock objects uploaded to the Document Bucket with S3 Object Lock (COMPLIANCE until 31 December of document year + retention years, or GOVERNANCE when Test Lock is set). Leave off for preview/plain buckets without Object Lock."
   },
   {
    "fieldname": "column_break_storage",
