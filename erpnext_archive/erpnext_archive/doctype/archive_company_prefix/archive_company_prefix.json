@@ -15,7 +15,7 @@
    "reqd": 1
   },
   {
-   "description": "First path segment of every object of this company, e.g. <code>yt</code>. Keeps two companies with the same invoice number apart.",
+   "description": "First path segment of every object of this company, e.g. <code>acme</code>. Keeps two companies with the same invoice number apart.",
    "fieldname": "prefix",
    "fieldtype": "Data",
    "in_list_view": 1,

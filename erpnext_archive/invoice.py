@@ -25,13 +25,21 @@ from frappe import _
 from frappe.utils import cint, getdate, now_datetime
 
 from erpnext_archive.storage import (
+	BUCKET_DOCUMENTS,
+	BUCKET_INVOICES,
+	BUCKET_KINDS,
+	DEFAULT_RETENTION_YEARS,
 	ArchiveError,
 	ArchiveStorage,
 	ChecksumMismatch,
 	Lock,
 	build_key,
+	resolve_lock,
 	retain_until_for_year,
 	sha256_hex,
+)
+from erpnext_archive.storage import (
+	expected_lock_mode as _expected_lock_mode,
 )
 
 SETTINGS = "Archive Settings"
@@ -62,13 +70,24 @@ def is_production(settings) -> bool:
 	return settings.mode == "Production"
 
 
-def get_storage(settings) -> ArchiveStorage:
+def _bucket_name(settings, bucket_kind: str) -> str:
+	if bucket_kind == BUCKET_INVOICES:
+		if not settings.bucket_invoices:
+			raise ArchiveConfigError(_("No invoice bucket configured in Archive Settings"))
+		return settings.bucket_invoices
+	if bucket_kind == BUCKET_DOCUMENTS:
+		if not settings.bucket_documents:
+			raise ArchiveConfigError(_("No document bucket configured in Archive Settings"))
+		return settings.bucket_documents
+	raise ValueError(f"unknown bucket kind {bucket_kind!r}")
+
+
+def get_storage(settings, bucket_kind: str = BUCKET_INVOICES) -> ArchiveStorage:
 	key = frappe.conf.get("archive_s3_key")
 	secret = frappe.conf.get("archive_s3_secret")
 	if not key or not secret:
 		raise ArchiveConfigError(_("archive_s3_key / archive_s3_secret missing in site_config.json"))
-	if not settings.bucket_invoices:
-		raise ArchiveConfigError(_("No invoice bucket configured in Archive Settings"))
+	bucket = _bucket_name(settings, bucket_kind)
 
 	import boto3
 
@@ -79,7 +98,7 @@ def get_storage(settings) -> ArchiveStorage:
 		aws_secret_access_key=secret,
 		endpoint_url=frappe.conf.get("archive_s3_endpoint") or None,
 	)
-	return ArchiveStorage(client, settings.bucket_invoices)
+	return ArchiveStorage(client, bucket)
 
 
 def company_prefix(settings, company: str) -> str:
@@ -89,21 +108,39 @@ def company_prefix(settings, company: str) -> str:
 	raise ArchiveConfigError(_("No archive prefix for company {0}").format(company))
 
 
-def lock_for(settings, document_year: int) -> Lock | None:
-	if not is_production(settings):
-		return None
-	days = cint(settings.test_lock_days)
-	if days > 0:
-		from datetime import UTC, datetime, timedelta
-
-		return Lock("GOVERNANCE", datetime.now(UTC).replace(microsecond=0) + timedelta(days=days))
-	return Lock("COMPLIANCE", retain_until_for_year(document_year, cint(settings.retention_years) or 8))
+def is_locked(settings, bucket_kind: str = BUCKET_INVOICES) -> bool:
+	if bucket_kind == BUCKET_INVOICES:
+		# Preview mode never locks invoices — draft/shadow invoices must not enter a locked bucket.
+		return is_production(settings)
+	if bucket_kind == BUCKET_DOCUMENTS:
+		return bool(cint(settings.get("lock_documents")))
+	raise ValueError(f"unknown bucket kind {bucket_kind!r}")
 
 
-def expected_lock_mode(settings) -> str | None:
-	if not is_production(settings):
-		return None
-	return "GOVERNANCE" if cint(settings.test_lock_days) > 0 else "COMPLIANCE"
+def retention_years_for(settings, bucket_kind: str = BUCKET_INVOICES) -> int:
+	if bucket_kind not in BUCKET_KINDS:
+		raise ValueError(f"unknown bucket kind {bucket_kind!r}")
+	if bucket_kind == BUCKET_DOCUMENTS:
+		override = cint(settings.get("document_retention_years"))
+		if override > 0:
+			return override
+	return cint(settings.get("retention_years")) or DEFAULT_RETENTION_YEARS
+
+
+def lock_for(settings, document_year: int, bucket_kind: str = BUCKET_INVOICES) -> Lock | None:
+	return resolve_lock(
+		locked=is_locked(settings, bucket_kind),
+		document_year=document_year,
+		retention_years=retention_years_for(settings, bucket_kind),
+		test_lock_days=cint(settings.get("test_lock_days")),
+	)
+
+
+def expected_lock_mode(settings, bucket_kind: str = BUCKET_INVOICES) -> str | None:
+	return _expected_lock_mode(
+		locked=is_locked(settings, bucket_kind),
+		test_lock_days=cint(settings.get("test_lock_days")),
+	)
 
 
 def object_key(settings, doc) -> str:
@@ -345,12 +382,19 @@ def provide_invoice_pdf(doctype: str, name: str) -> dict | None:
 
 
 __all__ = [
+	"BUCKET_DOCUMENTS",
+	"BUCKET_INVOICES",
 	"ArchiveConfigError",
 	"ArchiveError",
 	"ArchiveUnavailable",
 	"archive",
 	"archive_now",
+	"expected_lock_mode",
 	"get_archived_pdf",
+	"get_storage",
+	"is_locked",
+	"lock_for",
 	"provide_invoice_pdf",
+	"retention_years_for",
 	"upload",
 ]
