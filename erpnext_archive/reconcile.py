@@ -21,7 +21,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import cint, now_datetime
 
-from erpnext_archive import invoice
+from erpnext_archive import einvoice, invoice
 
 DOCTYPE = "Sales Invoice"
 MAX_LISTED = 20
@@ -35,12 +35,24 @@ def _candidates(settings) -> list:
 		"archive_sha256",
 		"archive_key",
 		"archive_uploaded_at",
+		"archive_xml_status",
+		"archive_xml_file",
+		"archive_xml_sha256",
+		"archive_xml_key",
 	]
+	if einvoice.is_installed() and frappe.get_meta(DOCTYPE).has_field("einvoice_profile"):
+		fields.append("einvoice_profile")
 	if invoice.is_production(settings):
 		filters = {"docstatus": ["in", [1, 2]], "posting_date": [">=", settings.start_date]}
 	else:
 		filters = {"docstatus": ["in", [1, 2]], "archive_sha256": ["is", "set"]}
 	return frappe.get_all(DOCTYPE, filters=filters, fields=fields, order_by="posting_date asc")
+
+
+def _expects_xml(settings, row) -> bool:
+	if row.get("archive_xml_sha256"):
+		return True
+	return invoice.is_production(settings) and row.get("einvoice_profile") == einvoice.XRECHNUNG_PROFILE
 
 
 def check(settings, storage) -> tuple[Counter, list[str]]:
@@ -57,7 +69,25 @@ def check(settings, storage) -> tuple[Counter, list[str]]:
 			problems.append(f"{row.name}: kein PDF")
 			continue
 
-		if row.archive_status != "Uploaded" or not row.archive_key:
+		expects_xml = _expects_xml(settings, row)
+		if expects_xml and not row.archive_xml_sha256:
+			invoice._set(
+				DOCTYPE,
+				row.name,
+				archive_status="Deviation",
+				archive_xml_status="Deviation",
+				archive_note="no archived xml file",
+			)
+			counts["kein XML"] += 1
+			problems.append(f"{row.name}: kein XML")
+			continue
+
+		needs_upload = (
+			row.archive_status != "Uploaded"
+			or not row.archive_key
+			or (expects_xml and (row.archive_xml_status != "Uploaded" or not row.archive_xml_key))
+		)
+		if needs_upload:
 			status = invoice.upload(DOCTYPE, row.name, storage=storage)
 			counts["nachgeladen" if status == "Uploaded" else status] += 1
 			if status != "Uploaded":
@@ -69,17 +99,25 @@ def check(settings, storage) -> tuple[Counter, list[str]]:
 			continue
 
 		reason = storage.check(row.archive_key, row.archive_sha256, lock_mode)
-		if reason is None:
+		xml_reason = (
+			storage.check(row.archive_xml_key, row.archive_xml_sha256, lock_mode) if expects_xml else None
+		)
+
+		if reason is None and xml_reason is None:
 			counts["ok"] += 1
-		elif reason == "fehlt":
+		elif reason in (None, "fehlt") and xml_reason in (None, "fehlt"):
 			status = invoice.upload(DOCTYPE, row.name, storage=storage)
 			counts["fehlte, nachgeladen" if status == "Uploaded" else status] += 1
 			if status != "Uploaded":
 				problems.append(f"{row.name}: fehlte, {status}")
 		else:
-			invoice._set(DOCTYPE, row.name, archive_status="Deviation", archive_note=f"bucket: {reason}")
-			counts[reason] += 1
-			problems.append(f"{row.name}: {reason}")
+			issue = reason if reason not in (None, "fehlt") else f"xml: {xml_reason}"
+			updates = {"archive_status": "Deviation", "archive_note": f"bucket: {issue}"}
+			if xml_reason not in (None, "fehlt"):
+				updates["archive_xml_status"] = "Deviation"
+			invoice._set(DOCTYPE, row.name, **updates)
+			counts[issue] += 1
+			problems.append(f"{row.name}: {issue}")
 	return counts, problems
 
 

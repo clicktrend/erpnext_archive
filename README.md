@@ -64,6 +64,26 @@ def invoice_attachment(name):
 `None` means the archive is not responsible (disabled, Preview without a file). An exception means it is
 responsible but has no file: send nothing rather than a different PDF.
 
+For multi-attachment senders (e.g. B2B invoices that may be standalone XRechnung XML + PDF), query
+`invoice_attachments_provider` instead — it returns `[xml, pdf]` for XRechnung and `[pdf]` for
+plain or hybrid ZUGFeRD invoices.
+
+## Optional `eu_einvoice` integration (ZUGFeRD / XRechnung)
+
+`erpnext_archive` has no hard dependency on `eu_einvoice`; sites without `eu_einvoice` (e.g. B2C)
+behave unchanged. When `eu_einvoice` is installed and a Sales Invoice has an `einvoice_profile`:
+
+- **ZUGFeRD / Factur-X** (`BASIC`, `EN 16931`, `EXTENDED`): embeds the e-invoice XML into the
+  rendered PDF (converting to PDF/A-3 when Ghostscript is installed) before hashing and uploading.
+  Fail-closed: if embedding fails or produces a PDF without embedded XML, archiving fails instead of
+  locking a plain PDF.
+- **XRechnung** (`XRECHNUNG`): generates the standalone XML once, stores it as a private `File`
+  (`archive_xml_*`), uploads it alongside the PDF as `<key>.xml` (`application/xml`) with the same
+  Object Lock, verifies it in the daily check, and tags both objects on cancel.
+
+Custom apps can also register `archive_pdf_postprocessor` hooks `(doctype, name, pdf_bytes) -> bytes`
+to transform rendered PDFs before hashing.
+
 ## Setup
 
 1. `bench get-app https://github.com/clicktrend/erpnext_archive && bench --site <site> install-app erpnext_archive`

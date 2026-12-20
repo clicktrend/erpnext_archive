@@ -32,6 +32,9 @@ doctype_js = {"Sales Invoice": "public/js/sales_invoice.js"}
 # of ``frappe.attach_print``. No app imports erpnext_archive.
 invoice_pdf_provider = ["erpnext_archive.invoice.provide_invoice_pdf"]
 
+# Multi-attachment seam (e.g. XRechnung XML + PDF, or single hybrid ZUGFeRD/plain PDF).
+invoice_attachments_provider = ["erpnext_archive.invoice.provide_invoice_attachments"]
+
 # Custom fields on Sales Invoice are (re-)created on every migrate, not shipped as fixtures.
 after_install = "erpnext_archive.install.after_install"
 after_migrate = "erpnext_archive.install.after_migrate"
