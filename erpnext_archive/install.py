@@ -43,11 +43,22 @@ def custom_fields() -> dict:
 		_field("archive_file", "Archived File", insert_after="archive_status"),
 		_field("archive_sha256", "SHA-256", insert_after="archive_file"),
 		_field("archive_rendered_at", "Rendered At", "Datetime", insert_after="archive_sha256"),
-		{"fieldname": "archive_column", "fieldtype": "Column Break", "insert_after": "archive_rendered_at"},
+		_field(
+			"archive_xml_status",
+			"XML Archive Status",
+			"Select",
+			options="\n".join(ARCHIVE_STATUSES),
+			insert_after="archive_rendered_at",
+		),
+		_field("archive_xml_file", "Archived XML File", insert_after="archive_xml_status"),
+		_field("archive_xml_sha256", "XML SHA-256", insert_after="archive_xml_file"),
+		{"fieldname": "archive_column", "fieldtype": "Column Break", "insert_after": "archive_xml_sha256"},
 		_field("archive_key", "Object Key", insert_after="archive_column"),
 		_field("archive_version_id", "Object Version", insert_after="archive_key"),
 		_field("archive_uploaded_at", "Uploaded At", "Datetime", insert_after="archive_version_id"),
-		_field("archive_note", "Archive Note", "Small Text", insert_after="archive_uploaded_at"),
+		_field("archive_xml_key", "XML Object Key", insert_after="archive_uploaded_at"),
+		_field("archive_xml_version_id", "XML Object Version", insert_after="archive_xml_key"),
+		_field("archive_note", "Archive Note", "Small Text", insert_after="archive_xml_version_id"),
 	]
 	return {"Sales Invoice": fields}
 
