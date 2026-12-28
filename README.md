@@ -17,7 +17,7 @@ exactly once and keeps that file.
 2. **Upload after the commit.** A background job uploads the stored file with its SHA-256 checksum. In
    *Production* mode it sets an Object Lock (`COMPLIANCE`) until 31 December of the posting year plus the
    retention years, and reads the lock back. An existing object with the same checksum is left alone; one
-   with a different checksum is a deviation and is never overwritten.
+   with a different checksum is a deviation and is never overwritten. See [Conditional writes](#conditional-writes).
 3. **Daily check.** Every invoice that should be archived has an object with the same checksum (and lock).
    Missing objects are uploaded again from the stored file — never re-rendered. A missing file is reported
    for a person to decide. The result can be sent to a heartbeat URL (Healthchecks-compatible).
@@ -46,6 +46,38 @@ In addition to the Invoice Bucket (`bucket_invoices`), *Archive Settings* suppor
   8 years, overridable via *Document Retention (years)*), or `GOVERNANCE` for *Test Lock (days)* on test buckets.
 - Leave **Lock Document Bucket** unchecked for preview/plain buckets without Object Lock.
 - Outgoing invoices in **Preview** mode are never locked, regardless of **Lock Document Bucket**.
+
+## Conditional writes
+
+Every upload carries `If-None-Match: *`: the server stores the object only if its key is still free, in one
+step with the upload. Repeated and simultaneous uploads of the same content end with one version, and each
+caller gets that version. If the key holds different content, the upload is refused.
+
+This needs a server that supports conditional writes on `PutObject`, as AWS S3 does. Others keep working:
+
+- A server that **refuses** the condition (HTTP 400 or 501) gets the upload once more without it.
+- A server that **ignores** the condition stores the object as usual; it gives no sign of this.
+
+In both cases the app only looks at the key right before the upload, which is not one step with it. For a locked
+bucket, prefer a server that supports conditional writes. No version is ever replaced or deleted either way.
+
+## Extending a lock
+
+`ArchiveStorage.extend_lock(key, lock, sha256=..., version_id=...)` moves the end of an existing lock to a later
+date, for example when a document belongs to a later year after all. It applies to exactly one version, reads
+the lock back, and **cannot be undone**. It refuses an earlier date, a weaker mode, another checksum and an
+object without a lock. This app never calls it on its own.
+
+```python
+from erpnext_archive import documents, invoice
+
+settings = invoice.get_settings()
+lock = documents.lock_for(settings, 2027)
+documents.get_storage(settings).extend_lock(key, lock, sha256=sha256, version_id=version_id)
+```
+
+It needs `s3:PutObjectRetention`, `s3:GetObjectRetention` and, with a `version_id`, `s3:GetObjectVersion`. Without
+the right to extend, the server refuses and the existing lock stays as it is.
 
 ## For apps that send invoices
 
@@ -105,6 +137,7 @@ Production, `s3:PutObjectRetention` and `s3:GetObjectRetention` on the bucket. I
 ```bash
 # storage rules, no site needed (moto)
 pip install boto3 "moto[s3]>=5" && python -m unittest discover -s tests -v
+# tests/test_write_once.py also runs against a disposable S3 server with Object Lock, see its docstring
 # Frappe integration tests
 bench --site <site> run-tests --app erpnext_archive
 ```
